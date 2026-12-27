@@ -1,0 +1,20 @@
+name: A difference that was missed
+description: Something changed after moving from chrono to jiff and dechrono said nothing
+labels: [missed]
+body:
+  - type: textarea
+    id: before
+    attributes:
+      label: The chrono code, and what it gave
+    validations:
+      required: true
+  - type: textarea
+    id: after
+    attributes:
+      label: The jiff code, and what it gives
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `dechrono --version`

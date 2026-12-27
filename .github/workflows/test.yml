@@ -1,0 +1,46 @@
+name: test
+on:
+  push:
+  pull_request:
+  schedule:
+    # Every Monday: do the rules still hold for the newest chrono and jiff?
+    - cron: "17 5 * * 1"
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --locked
+      - name: Installs from the source
+        run: cargo install --locked --path . --root installed
+      - name: Runs as a cargo subcommand's program
+        shell: bash
+        run: |
+          ./installed/bin/dechrono --version
+          cd tests/fixture
+          ../../installed/bin/dechrono dechrono --only runtime | tee out.txt
+          grep -q timestamp-days out.txt
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.88 --profile minimal
+      - run: cargo +1.88 test --locked
+  newest-crates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo update
+      - run: cargo test

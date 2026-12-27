@@ -1,0 +1,14 @@
+name: A false alarm
+description: dechrono reported a line that is fine
+labels: [false alarm]
+body:
+  - type: textarea
+    id: line
+    attributes:
+      label: The line, the types in it, and the rule that was reported
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `dechrono --version`

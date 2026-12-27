@@ -1,0 +1,32 @@
+[package]
+name = "dechrono"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Find what will silently change when a Rust project moves from chrono to jiff"
+repository = "https://github.com/nullmax001-cyber/dechrono"
+readme = "README.md"
+keywords = ["chrono", "jiff", "migration", "datetime", "lint"]
+categories = ["command-line-utilities", "development-tools", "date-and-time"]
+exclude = ["/.github", "/docs"]
+
+[[bin]]
+name = "dechrono"
+path = "src/main.rs"
+
+[dependencies]
+# chrono is here on purpose: every rule runs it next to jiff and compares.
+chrono = { version = "0.4.46", features = ["serde"] }
+chrono-tz = "0.10.4"
+ignore = "0.4"
+jiff = { version = "1.1.1", features = ["serde", "tzdb-bundle-always"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+
+[profile.release]
+strip = true
+lto = "thin"
