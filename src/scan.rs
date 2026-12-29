@@ -25,6 +25,16 @@ pub enum Ty {
     Date,
     Time,
     Duration,
+    /// The result of subtracting two UTC times. In jiff, `-` between two
+    /// Timestamps gives a SignedDuration, and `until` a Span in seconds.
+    ElapsedUtc,
+    /// Between two values with a local time or an offset. They can become a
+    /// Timestamp, as above, or a ZonedDateTime, where `-` gives a Span in hours.
+    ElapsedZoned,
+    /// Between two NaiveTimes: a Span in hours.
+    ElapsedTime,
+    /// Between two NaiveDateTimes or NaiveDates: a Span in days.
+    ElapsedDays,
     Weekday,
     /// jiff types, for reading code that was already migrated.
     JTimestamp,
@@ -51,6 +61,25 @@ impl Ty {
                 | Ty::JSpanHours
                 | Ty::JSpanDays
         )
+    }
+    fn is_elapsed(self) -> bool {
+        matches!(
+            self,
+            Ty::ElapsedUtc | Ty::ElapsedZoned | Ty::ElapsedTime | Ty::ElapsedDays
+        )
+    }
+    fn is_duration(self) -> bool {
+        self == Ty::Duration || self.is_elapsed()
+    }
+    /// What subtracting two values of this type gives.
+    fn difference(self) -> Option<Ty> {
+        Some(match self {
+            Ty::Utc => Ty::ElapsedUtc,
+            Ty::Local | Ty::Fixed | Ty::Zoned => Ty::ElapsedZoned,
+            Ty::Time => Ty::ElapsedTime,
+            Ty::DateTime | Ty::Date => Ty::ElapsedDays,
+            _ => return None,
+        })
     }
     fn kind(self) -> Option<Kind> {
         Some(match self {
@@ -197,7 +226,9 @@ impl Imports {
             out.extend(segs);
             return Some(out);
         }
-        if self.jiff_glob && ["Timestamp", "ZonedDateTime", "Zoned"].contains(&first.as_str()) {
+        if self.jiff_glob
+            && ["Timestamp", "ZonedDateTime", "Zoned", "Unit"].contains(&first.as_str())
+        {
             let mut out = vec!["jiff".to_string()];
             out.extend(segs);
             return Some(out);
@@ -513,8 +544,10 @@ impl Scanner<'_> {
         match p {
             Pat::Ident(i) => self.bind(i.ident.to_string(), ty),
             Pat::Type(t) => {
-                let ty = ty_of_type(&t.ty, &self.im, self.ix);
-                self.bind_pat(&t.pat, ty);
+                let written = ty_of_type(&t.ty, &self.im, self.ix);
+                // `let d: TimeDelta = a - b` still knows where it came from.
+                let keep = written == Some(Ty::Duration) && ty.is_some_and(Ty::is_elapsed);
+                self.bind_pat(&t.pat, if keep { ty } else { written });
             }
             Pat::Reference(r) => self.bind_pat(&r.pat, ty),
             Pat::Paren(r) => self.bind_pat(&r.pat, ty),
@@ -568,9 +601,9 @@ impl Scanner<'_> {
                 let (l, r) = (self.ty(&b.left), self.ty(&b.right));
                 match b.op {
                     syn::BinOp::Sub(_) if l.is_some_and(Ty::is_chrono) => match (l?, r) {
-                        (Ty::Duration, _) => Some(Ty::Duration),
-                        (l, Some(Ty::Duration)) => Some(l),
-                        (_, Some(_)) => Some(Ty::Duration),
+                        (l, _) if l.is_duration() => Some(l),
+                        (l, Some(r)) if r.is_duration() => Some(l),
+                        (l, Some(_)) => l.difference(),
                         _ => None,
                     },
                     syn::BinOp::Add(_) => l,
@@ -740,7 +773,16 @@ impl Scanner<'_> {
                 "date_naive" => Some(Ty::Date),
                 "naive_utc" | "naive_local" => Some(Ty::DateTime),
                 "and_utc" => Some(Ty::Utc),
-                "signed_duration_since" => Some(Ty::Duration),
+                "signed_duration_since" => Some(
+                    m.args
+                        .first()
+                        .and_then(|a| self.ty(a))
+                        // The other side can have another time zone, so only
+                        // a value without one says what the receiver is.
+                        .filter(|t| matches!(t, Ty::Date | Ty::DateTime | Ty::Time))
+                        .and_then(Ty::difference)
+                        .unwrap_or(Ty::Duration),
+                ),
                 _ => None,
             };
         };
@@ -756,7 +798,7 @@ impl Scanner<'_> {
                 "time" if recv == Ty::DateTime || recv.is_datetime_tz() => Some(Ty::Time),
                 "and_time" | "and_hms_opt" | "and_hms_milli_opt" | "and_hms_micro_opt"
                 | "and_hms_nano_opt" | "and_hms" => Some(Ty::DateTime),
-                "signed_duration_since" => Some(Ty::Duration),
+                "signed_duration_since" => recv.difference(),
                 "weekday" => Some(Ty::Weekday),
                 "checked_add_signed" | "checked_sub_signed" | "checked_add_days"
                 | "checked_sub_days" | "checked_add_months" | "checked_sub_months"
@@ -793,6 +835,42 @@ impl Scanner<'_> {
                 "checked_add" | "checked_sub" | "saturating_add" | "saturating_sub" | "round",
             ) => Some(recv),
             _ => None,
+        }
+    }
+
+    /// What was subtracted to get the receiver of `num_…()`, if that is known.
+    /// Only a duration has these methods. So in `a - b` one known time is
+    /// enough: the other one has to be a time as well.
+    fn elapsed(&self, e: &Expr) -> Option<Ty> {
+        if let Some(t) = self.ty(e) {
+            return t.is_elapsed().then_some(t);
+        }
+        match e {
+            Expr::Paren(p) => self.elapsed(&p.expr),
+            Expr::Group(g) => self.elapsed(&g.expr),
+            Expr::MethodCall(m) if TRANSPARENT.contains(&m.method.to_string().as_str()) => {
+                self.elapsed(&m.receiver)
+            }
+            Expr::Binary(b) if matches!(b.op, syn::BinOp::Sub(_)) => {
+                match (self.ty(&b.left), self.ty(&b.right)) {
+                    (Some(t), None) | (None, Some(t)) => t.difference(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `num_…()` is a total. Report the ones where `Span::get_…()` is not.
+    fn check_total(&mut self, m: &syn::ExprMethodCall, recv: Option<Ty>) {
+        if !m.args.is_empty() || !recv.is_none_or(Ty::is_duration) {
+            return;
+        }
+        let name = m.method.to_string();
+        let from = self.elapsed(&m.receiver);
+        if total_differs(&name, from) {
+            let d = total_example(&name, from);
+            self.hit("num-units", m.method.span(), Some(d));
         }
     }
 
@@ -925,7 +1003,7 @@ impl Scanner<'_> {
         let span = e.span();
         match t {
             Ty::Weekday if debug => self.hit("weekday-debug", span, None),
-            Ty::Duration => self.hit("duration-display", span, None),
+            t if t.is_duration() => self.hit("duration-display", span, None),
             // `{:?}` of these is the same text in both.
             Ty::Utc | Ty::DateTime | Ty::Date | Ty::Time if debug => {}
             Ty::Utc | Ty::Local | Ty::Fixed | Ty::Zoned | Ty::DateTime => {
@@ -1407,6 +1485,24 @@ impl Scanner<'_> {
         }
     }
 
+    /// `timestamp.until((Unit::Day, x))` always returns an error.
+    fn check_until_unit(&mut self, t: &syn::ExprTuple) {
+        let Some(Expr::Path(p)) = t.elems.first() else {
+            return;
+        };
+        let Some(full) = self.im.resolve(&p.path) else {
+            return;
+        };
+        if let [.., owner, unit] = &full[..] {
+            if full[0] == "jiff"
+                && owner == "Unit"
+                && matches!(unit.as_str(), "Day" | "Week" | "Month" | "Year")
+            {
+                self.hit("jiff-until-unit", p.span(), None);
+            }
+        }
+    }
+
     fn check_jiff_format(&mut self, f: &str, span: Span) {
         let bad = [Kind::Offset, Kind::DateTime].iter().all(|k| {
             matches!(
@@ -1446,12 +1542,7 @@ impl Scanner<'_> {
                 "to_string" if recv.is_some_and(Ty::is_chrono) => {
                     self.check_display(&m.receiver, false)
                 }
-                // Smaller units are safe: a Timestamp difference is kept in seconds.
-                "num_days" | "num_weeks" | "num_hours" | "num_minutes"
-                    if m.args.is_empty() && matches!(recv, None | Some(Ty::Duration)) =>
-                {
-                    self.hit("num-units", span, None)
-                }
+                n if n.starts_with("num_") => self.check_total(m, recv),
                 "timestamp"
                 | "timestamp_millis"
                 | "timestamp_micros"
@@ -1522,6 +1613,11 @@ impl Scanner<'_> {
                         self.hit("jiff-span-get", span, Some(d));
                     }
                 }
+                "until" | "since" if recv == Some(Ty::JTimestamp) => {
+                    if let Some(Expr::Tuple(t)) = m.args.first() {
+                        self.check_until_unit(t);
+                    }
+                }
                 "checked_add" | "checked_sub" | "saturating_add" | "saturating_sub"
                     if recv == Some(Ty::JTimestamp) =>
                 {
@@ -1533,6 +1629,105 @@ impl Scanner<'_> {
             }
         }
     }
+}
+
+/// Is `num_…()` on a difference like this another number than `Span::get_…()`?
+/// `None` is a duration that could not be followed to a subtraction.
+fn total_differs(method: &str, from: Option<Ty>) -> bool {
+    match method {
+        "num_weeks" | "num_minutes" => true,
+        "num_days" => from != Some(Ty::ElapsedDays),
+        "num_hours" => from != Some(Ty::ElapsedTime),
+        // Not for UTC times or durations that somebody constructed: their
+        // rewrite is a SignedDuration, which has no `get_…()` to get wrong.
+        "num_seconds" | "num_milliseconds" | "num_microseconds" | "num_nanoseconds" => {
+            matches!(
+                from,
+                Some(Ty::ElapsedZoned | Ty::ElapsedTime | Ty::ElapsedDays)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// One difference, read with this method and with its look-alikes in jiff.
+fn total_example(method: &str, from: Option<Ty>) -> String {
+    use jiff::{tz::TimeZone, Timestamp};
+    let (a, b) = ("2024-01-01T00:00:00Z", "2024-01-11T00:05:07.500250125Z");
+    let c = {
+        let t = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        t(b) - t(a)
+    };
+    let t = |s: &str| s.parse::<Timestamp>().unwrap();
+    let (a, b) = (t(a), t(b));
+    let (za, zb) = (
+        a.to_zoned_datetime(TimeZone::UTC),
+        b.to_zoned_datetime(TimeZone::UTC),
+    );
+    let (ca, cb) = (za.datetime(), zb.datetime());
+    let (span, total) = match from {
+        // Zoned hours are a total. They are only wrong as Timestamps.
+        Some(Ty::ElapsedZoned) if method != "num_hours" => (za.until(&zb), za.duration_until(&zb)),
+        // Times fill the same units as zoned values.
+        Some(Ty::ElapsedTime) => (za.until(&zb), za.duration_until(&zb)),
+        Some(Ty::ElapsedDays) => (ca.until(cb), ca.duration_until(cb)),
+        _ => (a.until(b), b - a),
+    };
+    let span = span.unwrap();
+    let (chrono, jiff, instead, same): (i64, i64, _, i128) = match method {
+        "num_weeks" => (
+            c.num_weeks(),
+            span.get_weeks().into(),
+            "as_hours() / 168",
+            (total.as_hours() / 168).into(),
+        ),
+        "num_days" => (
+            c.num_days(),
+            span.get_days().into(),
+            "as_hours() / 24",
+            (total.as_hours() / 24).into(),
+        ),
+        "num_hours" => (
+            c.num_hours(),
+            span.get_hours().into(),
+            "as_hours()",
+            total.as_hours().into(),
+        ),
+        "num_minutes" => (
+            c.num_minutes(),
+            span.get_minutes(),
+            "as_mins()",
+            total.as_mins().into(),
+        ),
+        "num_seconds" => (
+            c.num_seconds(),
+            span.get_seconds(),
+            "as_secs()",
+            total.as_secs().into(),
+        ),
+        "num_milliseconds" => (
+            c.num_milliseconds(),
+            span.get_milliseconds(),
+            "as_millis()",
+            total.as_millis(),
+        ),
+        "num_microseconds" => (
+            c.num_microseconds().unwrap(),
+            span.get_microseconds(),
+            "as_micros()",
+            total.as_micros(),
+        ),
+        _ => (
+            c.num_nanoseconds().unwrap(),
+            span.get_nanoseconds(),
+            "as_nanos()",
+            total.as_nanos(),
+        ),
+    };
+    let get = method.replace("num_", "get_");
+    format!(
+        "over 10 days, 5 minutes and 7.500250125 seconds: chrono {method}() `{chrono}`, jiff until(…)?.{get}() `{jiff}`; duration_until(…).{instead} `{same}`"
+    )
 }
 
 /// One text that this type reads differently, run through both libraries now.
@@ -1615,4 +1810,64 @@ pub fn by_rule(f: &[Finding]) -> BTreeMap<(Level, &'static str), Vec<&Finding>> 
         m.entry((x.level, x.rule)).or_default().push(x);
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOTALS: &[&str] = &[
+        "num_weeks",
+        "num_days",
+        "num_hours",
+        "num_minutes",
+        "num_seconds",
+        "num_milliseconds",
+        "num_microseconds",
+        "num_nanoseconds",
+    ];
+
+    /// chrono's total, jiff's `get_…()`, and what the advice gives.
+    fn numbers(m: &str, from: Option<Ty>) -> [String; 3] {
+        let text = total_example(m, from);
+        let v: Vec<_> = text.split('`').skip(1).step_by(2).collect();
+        [v[0].into(), v[1].into(), v[2].into()]
+    }
+
+    #[test]
+    fn the_advice_for_totals_gives_what_chrono_gave() {
+        for from in [
+            None,
+            Some(Ty::ElapsedZoned),
+            Some(Ty::ElapsedTime),
+            Some(Ty::ElapsedDays),
+        ] {
+            for m in TOTALS {
+                let [chrono, _, advice] = numbers(m, from);
+                assert_eq!(chrono, advice, "{m} {from:?}");
+            }
+        }
+    }
+
+    /// Where `-` gives a Span, a total is reported if and only if jiff's
+    /// getter really gives another number.
+    #[test]
+    fn totals_are_reported_exactly_where_the_getter_is_wrong() {
+        for from in [
+            Some(Ty::ElapsedZoned),
+            Some(Ty::ElapsedTime),
+            Some(Ty::ElapsedDays),
+        ] {
+            for m in TOTALS {
+                let [chrono, get, _] = numbers(m, from);
+                assert_eq!(total_differs(m, from), chrono != get, "{m} {from:?}");
+            }
+        }
+        for from in [None, Some(Ty::ElapsedUtc)] {
+            for m in TOTALS.iter().filter(|m| total_differs(m, from)) {
+                let [chrono, get, _] = numbers(m, from);
+                assert_ne!(chrono, get, "{m} {from:?}");
+            }
+        }
+    }
 }

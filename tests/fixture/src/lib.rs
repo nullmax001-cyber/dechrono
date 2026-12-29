@@ -77,6 +77,35 @@ fn arithmetic(t: DateTime<Utc>, l: DateTime<Local>, n: i64) {
     let _ = l.to_rfc3339();
 }
 
+fn totals(a: DateTime<Utc>, b: DateTime<Utc>, l: DateTime<Local>, n: NaiveDateTime, d: NaiveDate, keep: TimeDelta) {
+    // `-` gives a Span for these, and `get_…()` is one component of it.
+    let _ = (Local::now() - l).num_milliseconds(); //~ num-units
+    let _ = (Local::now() - l).abs().num_microseconds(); //~ num-units
+    let _ = l.signed_duration_since(row.unknown).num_nanoseconds(); //~ num-units
+    let _ = (row.unknown - l).num_seconds(); //~ num-units
+    let _ = (row.unknown - n).num_seconds(); //~ num-units
+    let _ = (n.time() - NaiveTime::MIN).num_microseconds(); //~ num-units
+    let took: TimeDelta = n - b.naive_utc();
+    let _ = took.num_seconds(); //~ num-units
+    let _ = (Local::now().date_naive() - d).num_weeks(); //~ num-units
+    // The largest unit of that Span is a total.
+    let _ = (n.time() - NaiveTime::MIN).num_hours();
+    let _ = (n - b.naive_utc()).num_days();
+    let _ = (Local::now().date_naive() - d).num_days();
+    // `-` between two Timestamps gives a SignedDuration.
+    let _ = (b - a).num_seconds();
+    let _ = row.unknown.signed_duration_since(Local::now()).num_seconds();
+    // As Timestamps, both of these are 0 with `until()` and `get_hours()`.
+    let _ = (Local::now() - l).num_hours(); //~ num-units
+    let _ = row.unknown.signed_duration_since(Local::now()).num_hours(); //~ num-units
+    let _ = (b - a).num_milliseconds();
+    let _ = (row.unknown - row.other).num_milliseconds();
+    // Not a difference.
+    let _ = Span::minutes(5).num_milliseconds();
+    let _ = Span::try_days(7).unwrap().num_microseconds().unwrap();
+    let _ = (keep - Span::seconds(1)).num_seconds();
+}
+
 fn shadowing(now: DateTime<Utc>) {
     for now in [1, 2] {
         println!("{now}");

@@ -4,7 +4,11 @@ use jiff::{civil::Date, SignedDuration, Timestamp, ToSpan, Unit, ZonedDateTime};
 fn spans(a: Timestamp, b: Timestamp, x: &ZonedDateTime, y: &ZonedDateTime, d: Date, e: Date) {
     let _ = a.until(b).unwrap().get_days(); //~ jiff-span-get
     let _ = a.until(b).unwrap().get_seconds();
-    let _ = a.until((Unit::Day, b)).unwrap().get_days();
+    let _ = a.until((Unit::Hour, b)).unwrap().get_hours();
+    let _ = a.until((Unit::Day, b)).unwrap().get_days(); //~ jiff-until-unit
+    let _ = b.since((jiff::Unit::Week, a)); //~ jiff-until-unit
+    let _ = x.until((Unit::Day, y)).unwrap().get_days();
+    let _ = d.until((Unit::Year, e));
     let _ = (y - x).get_days(); //~ jiff-span-get
     let _ = (y - x).get_hours();
     let _ = (e - d).get_days();

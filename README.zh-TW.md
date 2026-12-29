@@ -32,7 +32,7 @@ dechrono
 - `dechrono format '%c'`、`dechrono parse '%d/%m/%y' '01/02/69'`：拿一個字串在兩邊各跑一次。
 - `dechrono explain`：把每條規則背後的證明跑給你看。
 
-已經搬完也可以跑，它也會讀 jiff 的程式碼，找出三種常見錯誤。
+已經搬完也可以跑，它也會讀 jiff 的程式碼，找出四種常見錯誤。
 
 ## 為什麼可以相信
 

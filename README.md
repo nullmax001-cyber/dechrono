@@ -46,7 +46,7 @@ Silent: compiles, and gives a different result
 - `dechrono explain` runs the proof behind every rule.
 - `--json` is there for other tools, and for coding agents that do the rewrite.
 
-**Already moved?** Run it anyway. It also reads jiff code, and reports units that are always 0, days added to a `Timestamp`, and format strings jiff does not know.
+**Already moved?** Run it anyway. It also reads jiff code, and reports units that are always 0, days added to a `Timestamp` or asked of the time between two, and format strings jiff does not know.
 
 ## Why you can believe it
 
@@ -100,7 +100,7 @@ This is how the rules were tuned, not an independent benchmark: `rfc3339-parse` 
 | `epoch-range`, `min-max` | runtime | years after 9999 |
 | `format-dynamic`, `serde-with`, `public-api`, `dependency` | decision | needs a person |
 | `jiff-span-get`, `jiff-format` | silent | in code that already uses jiff |
-| `jiff-timestamp-days` | runtime | in code that already uses jiff |
+| `jiff-timestamp-days`, `jiff-until-unit` | runtime | in code that already uses jiff |
 
 ## How this is made
 

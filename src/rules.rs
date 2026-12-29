@@ -234,7 +234,7 @@ pub const RULES: &[Rule] = &[
         id: "num-units",
         level: Level::Silent,
         title: "`num_*()` is a total, `Span::get_*()` is one component",
-        fix: "use `duration_until`/`duration_since` and `as_hours()` or `as_secs()`, or ask for the unit: `a.until((Unit::Day, b))?.get_days()`",
+        fix: "between two Timestamps keep `b - a`: it is a SignedDuration and has totals, `as_hours()`, `as_secs()`, `as_millis()`. `until()` and `since()` give a Span, and so does `-` between zoned or civil values: use `duration_until()` there. For days, divide the hours by 24. A Timestamp refuses `until((Unit::Day, b))`",
         proof: || {
             let (a, b) = ("2024-01-01T00:00:00Z", "2024-01-04T00:05:00Z");
             [
@@ -432,7 +432,7 @@ pub const RULES: &[Rule] = &[
         id: "jiff-span-get",
         level: Level::Silent,
         title: "`get_*()` on this span is one component, not the total",
-        fix: "ask for the unit, `a.until((Unit::Day, b))?`, or use `.total(…)`",
+        fix: "use `a.duration_until(b)` and `as_hours()`, or ask for the unit: `a.until((Unit::Hour, b))?`. Only a zoned or civil datetime or a civil date can count in days or longer, a Timestamp returns an error",
         proof: || {
             let (a, b) = (ju("2024-01-01T00:00:00Z"), ju("2024-01-04T00:05:00Z"));
             [
@@ -443,6 +443,25 @@ pub const RULES: &[Rule] = &[
                 (
                     "a.until(b)?.get_hours()",
                     a.until(b).unwrap().get_hours().to_string(),
+                ),
+            ]
+        },
+    },
+    Rule {
+        id: "jiff-until-unit",
+        level: Level::Runtime,
+        title: "two Timestamps cannot be compared in days or longer units",
+        fix: "use `a.duration_until(b).as_hours() / 24` for days of 24 hours. For calendar days, ask two ZonedDateTimes in the same time zone: `x.until((Unit::Day, &y))?`",
+        proof: || {
+            let (a, b) = (ju("2024-01-01T00:00:00Z"), ju("2024-01-04T00:05:00Z"));
+            [
+                (
+                    "a.duration_until(b).as_hours() / 24",
+                    (a.duration_until(b).as_hours() / 24).to_string(),
+                ),
+                (
+                    "a.until((Unit::Day, b))",
+                    res(a.until((jiff::Unit::Day, b))),
                 ),
             ]
         },
