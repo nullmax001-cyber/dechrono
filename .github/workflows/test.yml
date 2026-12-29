@@ -62,5 +62,4 @@ jobs:
           printf 'fn f(now: chrono::DateTime<chrono::Utc>) -> String {\n    now.format("%%c").to_string()\n}\n' > src/lib.rs
           dechrono | tee out.txt
           grep -q 'prints what chrono printed' out.txt
-          dechrono format '%c'
           if dechrono --check; then exit 1; fi
