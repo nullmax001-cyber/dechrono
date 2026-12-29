@@ -44,3 +44,23 @@ jobs:
       - uses: actions/checkout@v5
       - run: cargo update
       - run: cargo test
+  # What the README tells a stranger to do. No checkout, so no access that a stranger lacks.
+  readme:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: cargo install --git https://github.com/${{ github.repository }}
+      - run: |
+          mkdir -p your-project/src && cd your-project
+          printf '[package]\nname = "x"\nversion = "0.1.0"\n[dependencies]\nchrono = "0.4"\n' > Cargo.toml
+          printf 'fn f(now: chrono::DateTime<chrono::Utc>) -> String {\n    now.format("%%c").to_string()\n}\n' > src/lib.rs
+          dechrono | tee out.txt
+          grep -q 'prints what chrono printed' out.txt
+          dechrono format '%c'
+          if dechrono --check; then exit 1; fi
